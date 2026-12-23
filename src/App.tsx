@@ -26,6 +26,7 @@ import {
   formatTagSummary,
   wrapAsMarkdownCodeBlock,
 } from "./lib/htmlUtils";
+import { formatArticleLocally } from "./lib/localFormatter";
 import { HtmlCodeViewer } from "./components/HtmlCodeViewer";
 import { IntegrityDiffView } from "./components/IntegrityDiffView";
 import { RulesPanel } from "./components/RulesPanel";
@@ -88,6 +89,7 @@ export default function App() {
 
   const [isFormatting, setIsFormatting] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [staticModeNotice, setStaticModeNotice] = useState<boolean>(false);
   const [wordWrap, setWordWrap] = useState<boolean>(true);
   const [copiedMode, setCopiedMode] = useState<"raw" | "fence" | null>(null);
   const [isDraggingFile, setIsDraggingFile] = useState<boolean>(false);
@@ -158,30 +160,7 @@ export default function App() {
     setErrorMessage(null);
     setRichPasteUndo(null);
 
-    try {
-      const response = await fetch("/api/format", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          article: inputText,
-          options: {
-            keepExistingHtml: options.keepExistingHtml,
-            demoteExtraH1: options.demoteExtraH1,
-            includeTableSections: options.includeTableSections,
-          },
-        }),
-      });
-
-      const payload = (await response.json().catch(() => ({}))) as {
-        html?: string;
-        error?: string;
-      };
-
-      if (!response.ok || typeof payload.html !== "string") {
-        throw new Error(payload.error || "Could not format the article right now. Please try again.");
-      }
-
-      const formatted = payload.html;
+    const saveResult = (formatted: string) => {
       setOutputHtml(formatted);
       setLastFormattedSource(inputText);
       setOutputTab("html");
@@ -197,6 +176,58 @@ export default function App() {
         exactMatch: report.exactMatch,
       };
       setHistory((prev) => [entry, ...prev].slice(0, MAX_HISTORY_ITEMS));
+    };
+
+    const isStaticHost =
+      typeof window !== "undefined" && window.location.hostname.endsWith(".github.io");
+
+    if (isStaticHost) {
+      try {
+        const formatted = formatArticleLocally(inputText, options);
+        saveResult(formatted);
+        setStaticModeNotice(true);
+      } finally {
+        setIsFormatting(false);
+      }
+      return;
+    }
+
+    try {
+      const response = await fetch("/api/format", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          article: inputText,
+          options: {
+            keepExistingHtml: options.keepExistingHtml,
+            demoteExtraH1: options.demoteExtraH1,
+            includeTableSections: options.includeTableSections,
+          },
+        }),
+      });
+
+      const contentType = response.headers.get("content-type") || "";
+      const isJson = contentType.includes("application/json");
+
+      // Static hosts (without Express backend) return HTML/plain 404 or 405 for /api/*
+      if ((response.status === 404 || response.status === 405) && !isJson) {
+        const formatted = formatArticleLocally(inputText, options);
+        saveResult(formatted);
+        setStaticModeNotice(true);
+        return;
+      }
+
+      const payload = (await response.json().catch(() => ({}))) as {
+        html?: string;
+        error?: string;
+      };
+
+      if (!response.ok || typeof payload.html !== "string") {
+        throw new Error(payload.error || "Could not format the article right now. Please try again.");
+      }
+
+      setStaticModeNotice(false);
+      saveResult(payload.html);
     } catch (err) {
       const message =
         err instanceof Error && err.message
@@ -447,6 +478,21 @@ export default function App() {
                   type="button"
                   onClick={() => setErrorMessage(null)}
                   className="text-[12.5px] font-semibold text-[#991B1B] underline underline-offset-2 hover:text-[#7F1D1D] whitespace-nowrap"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+
+            {staticModeNotice && !errorMessage && (
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 bg-[#EFF6FF] border border-[#DBEAFE] rounded-lg text-[13px] text-[#1E3A8A]">
+                <span>
+                  Static hosting detected — formatted using the built-in local HTML parser because no backend server is running.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setStaticModeNotice(false)}
+                  className="text-[12.5px] font-semibold text-[#1E40AF] underline underline-offset-2 hover:text-[#1E3A8A] whitespace-nowrap"
                 >
                   Dismiss
                 </button>
