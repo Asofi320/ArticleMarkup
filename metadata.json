@@ -1,0 +1,6 @@
+{
+  "name": "MarkupDesk",
+  "description": "Convert pasted articles into clean, WordPress and CMS-ready semantic HTML while preserving 100% of the original wording.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
